@@ -88,6 +88,27 @@ final class CoreTests: XCTestCase {
         XCTAssertGreaterThan(f.areaM2, 12); XCTAssertLessThan(e.mean, 1.8); XCTAssertLessThan(e.off, 0.07)   // a little rounding in the corners
     }
 
+    /// Looks straight at a slanted, noisy wall and counts spots where no drawn patch covers it.
+    func testDrawnSurfaceHasNoGaps() {
+        for angle: Float in [0, 0.3, 0.7] {
+            let f = HeatField(size: 0.04), n = normalize(V3(sinf(angle), 0, cosf(angle))), side = normalize(cross(V3(0, 1, 0), n)), eye = n * 1.5
+            let pose = Pose.looking(from: eye, at: .zero, up: V3(0, 1, 0)), hot = HeatImage([Float](repeating: 25, count: 64)); var g = SystemRandomNumberGenerator()
+            for _ in 0..<40 { f.integrate((0..<1500).map { _ in
+                let p = side * Float.random(in: -0.6...0.6, using: &g) + V3(0, 1, 0) * Float.random(in: -0.6...0.6, using: &g)
+                return SurfaceSample(point: p + n * Float.random(in: -0.008...0.008, using: &g), normal: normalize(n + V3(Float.random(in: -0.1...0.1, using: &g), Float.random(in: -0.1...0.1, using: &g), 0)))
+            }, image: hot, sensor: pose) }
+            var tris: [(V3, V3, V3)] = []; for k in f.allChunks { let m = f.mesh(k); for t in stride(from: 0, to: m.indices.count, by: 3) { tris.append((m.positions[Int(m.indices[t])], m.positions[Int(m.indices[t + 1])], m.positions[Int(m.indices[t + 2])])) } }
+            var missed = 0, total = 0
+            for a in stride(from: Float(-0.5), through: 0.5, by: 0.013) { for b in stride(from: Float(-0.5), through: 0.5, by: 0.013) {
+                total += 1; let p = side * a + V3(0, 1, 0) * b
+                func flat(_ q: V3) -> SIMD2<Float> { SIMD2(dot(q - p, side), q.y - p.y) }
+                func turn(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { a.x * b.y - a.y * b.x }
+                if !tris.contains(where: { t in let x = flat(t.0), y = flat(t.1), z = flat(t.2), d = [turn(x, y), turn(y, z), turn(z, x)]; return d.allSatisfy { $0 >= -1e-6 } || d.allSatisfy { $0 <= 1e-6 } }) { missed += 1 }
+            } }
+            print("gaps at \(angle) rad: \(missed) of \(total)"); XCTAssertLessThan(Float(missed) / Float(total), 0.01)
+        }
+    }
+
     func testCloserLookTakesOver() {
         let f = HeatField(size: 0.04), s = [SurfaceSample(point: V3(0, 0, -3), normal: V3(0, 0, 1))]
         for _ in 0..<50 { f.integrate(s, image: HeatImage([Float](repeating: 20, count: 64)), sensor: .identity) }

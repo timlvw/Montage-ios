@@ -94,7 +94,7 @@ struct ScanView: View {
             if let s = model.stats {
                 HStack(spacing: 0) {
                     Figure(title: "Coldest", value: model.settings.unit.text(s.low)); Figure(title: "Average", value: model.settings.unit.text(s.average)); Figure(title: "Hottest", value: model.settings.unit.text(s.high)); Figure(title: "Mapped", value: model.settings.unit.area(s.area))
-                }
+                }.padding(.horizontal, 12)
             }
             HStack {
                 if model.hasMap && !model.mapping { SideButton(icon: "trash", title: "Clear") { confirmClear = true } } else { SideButton(icon: "scope", title: "Align") { model.aligning = true }.disabled(!model.ready || model.mapping).opacity(model.mapping ? 0 : 1) }
@@ -181,7 +181,7 @@ struct RangeBar: View {
                 Text(model.settings.unit.text(model.range.low, decimals: 0)).font(.footnote.weight(.bold).monospacedDigit())
                 Image(systemName: model.rangeLocked ? "lock.fill" : "lock.open").font(.caption)
             }.foregroundStyle(.white).padding(.vertical, 10).frame(maxWidth: .infinity).background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))
-        }.accessibilityLabel("Colour scale from \(model.settings.unit.text(model.range.low, decimals: 0)) to \(model.settings.unit.text(model.range.high, decimals: 0))").accessibilityHint(model.rangeLocked ? "Tap to let it adjust by itself" : "Tap to hold it still")
+        }.accessibilityLabel("Color scale from \(model.settings.unit.text(model.range.low, decimals: 0)) to \(model.settings.unit.text(model.range.high, decimals: 0))").accessibilityHint(model.rangeLocked ? "Tap to let it adjust by itself" : "Tap to hold it still")
     }
 }
 
@@ -201,7 +201,7 @@ struct AlignLayer: View {
                 Spacer()
                 HStack(spacing: 12) {
                     Button { model.settings.mounting.turn = (model.settings.mounting.turn + 1) % 4 } label: { Label("Turn", systemImage: "rotate.right").frame(maxWidth: .infinity, minHeight: 52) }.background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 16))
-                    Button { let t = model.settings.mounting.turn; model.settings.mounting = Mounting(); model.settings.mounting.turn = t } label: { Text("Centre").frame(maxWidth: .infinity, minHeight: 52) }.background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 16))
+                    Button { let t = model.settings.mounting.turn; model.settings.mounting = Mounting(); model.settings.mounting.turn = t } label: { Text("Center").frame(maxWidth: .infinity, minHeight: 52) }.background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 16))
                     Button { model.finishAligning() } label: { Text("Done").frame(maxWidth: .infinity, minHeight: 52) }.foregroundStyle(.black).background(Color.heat, in: RoundedRectangle(cornerRadius: 16))
                 }.font(.headline).foregroundStyle(.white)
             }.padding(16)

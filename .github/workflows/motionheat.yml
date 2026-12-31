@@ -9,7 +9,7 @@ permissions:
 defaults: { run: { working-directory: MotionHeat } }
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel   # the Apple-silicon ones were too busy to start on 2026-12-31
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

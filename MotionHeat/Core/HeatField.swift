@@ -51,11 +51,18 @@ final class HeatField {
         return ChunkKey(x: Int32((p.x / s).rounded(.down)), y: Int32((p.y / s).rounded(.down)), z: Int32((p.z / s).rounded(.down)))
     }
 
+    /// The room axis a surface faces most: 0, 1 or 2 for x, y or z.
+    @inline(__always) private static func facingAxis(_ n: V3) -> Int {
+        let a = V3(abs(n.x), abs(n.y), abs(n.z)); return a.x >= a.y && a.x >= a.z ? 0 : (a.y >= a.z ? 1 : 2)
+    }
+
     private func insert(_ c: HeatCell, key k: Int64) {
         if index[k] != nil { return }
         let n = Int32(cells.count)
         cells.append(c); index[k] = n
         let ch = chunk(c.position); chunks[ch, default: []].append(n); dirty.insert(ch)
+        // Blocks next door may have reached into this spot
+        for a in 0..<3 { for d in [-size, size] { var q = c.position; q[a] += d; let o = chunk(q); if o != ch, chunks[o] != nil { dirty.insert(o) } } }
     }
 
     /// The patch this sample belongs to: its own box, or the next one along the way the surface faces, so depth
@@ -63,8 +70,7 @@ final class HeatField {
     private func find(_ s: SurfaceSample) -> Int? {
         let g = grid(s.point)
         if let i = index[pack(g.0, g.1, g.2)] { return Int(i) }
-        let n = V3(abs(s.normal.x), abs(s.normal.y), abs(s.normal.z))
-        let axis = n.x >= n.y && n.x >= n.z ? 0 : (n.y >= n.z ? 1 : 2)
+        let axis = Self.facingAxis(s.normal)
         for step in [1, -1] {
             guard let i = index[pack(g.0 + (axis == 0 ? step : 0), g.1 + (axis == 1 ? step : 0), g.2 + (axis == 2 ? step : 0))] else { continue }
             let c = cells[Int(i)]
@@ -93,6 +99,9 @@ final class HeatField {
                 c.temp = (c.temp * old + t * w) / (old + w)
                 c.weight = old + w
                 c.normal = normalize(c.normal + (s.normal - c.normal) * 0.08)
+                // Settle toward the average depth, staying in the same box
+                let settled: V3 = c.position + c.normal * (dot(s.point - c.position, c.normal) * 0.12)
+                if grid(settled) == grid(c.position) { c.position = settled }
                 cells[i] = c
                 dirty.insert(chunk(c.position))
             } else if cells.count < Self.limit {
@@ -122,16 +131,24 @@ final class HeatField {
         guard let list = chunks[k] else { return m }
         m.positions.reserveCapacity(list.count * 4); m.normals.reserveCapacity(list.count * 4)
         m.temps.reserveCapacity(list.count * 4); m.indices.reserveCapacity(list.count * 6)
-        let h = size * 0.62
         for i in list {
-            let c = cells[Int(i)], n = c.normal
-            let helper: V3 = abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0)
-            let side: V3 = normalize(cross(helper, n))
-            let a: V3 = side * h, b: V3 = cross(n, side) * h, o: V3 = c.position + n * 0.004
-            let low: V3 = o - b, high: V3 = o + b, base = UInt32(m.positions.count)
-            let corners: [V3] = [low - a, low + a, high + a, high - a]
-            for q in corners {
-                m.positions.append(q); m.normals.append(n); m.temps.append(blended(at: q, fallback: c.temp))
+            let c = cells[Int(i)], n = c.normal, g = grid(c.position)
+            // Tile the surface along the room's grid, tilted to lie on it, so neighbours meet without gaps
+            let w = Self.facingAxis(n), u = (w + 1) % 3, v = (w + 2) % 3
+            let box = [g.0, g.1, g.2]
+            func open(_ axis: Int, _ step: Int) -> Bool {
+                for depth in -1...1 { var q = box; q[axis] += step; q[w] += depth; if index[pack(q[0], q[1], q[2])] != nil { return false } }
+                return true
+            }
+            // Where nothing is next door, reach half a patch further: that closes single missed spots
+            let u0 = Float(box[u]) - (open(u, -1) ? 0.5 : 0), u1 = Float(box[u] + 1) + (open(u, 1) ? 0.5 : 0)
+            let v0 = Float(box[v]) - (open(v, -1) ? 0.5 : 0), v1 = Float(box[v] + 1) + (open(v, 1) ? 0.5 : 0)
+            let base = UInt32(m.positions.count), lift: V3 = n * 0.004
+            for (cu, cv) in [(u0, v0), (u1, v0), (u1, v1), (u0, v1)] {
+                var q = c.position; q[u] = cu * size; q[v] = cv * size
+                let slope: Float = n[u] * (q[u] - c.position[u]) + n[v] * (q[v] - c.position[v])
+                q[w] = c.position[w] - slope / n[w]
+                m.positions.append(q + lift); m.normals.append(n); m.temps.append(blended(at: q, fallback: c.temp))
             }
             m.indices += [base, base + 1, base + 2, base, base + 2, base + 3]
         }

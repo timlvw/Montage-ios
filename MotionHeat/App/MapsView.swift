@@ -22,7 +22,7 @@ struct MapsView: View {
                                 }
                                 Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                             }
-                        }
+                        }.buttonStyle(.plain)
                     }.onDelete { i in i.map { model.maps[$0] }.forEach(model.delete) }
                 }
             }
@@ -91,13 +91,13 @@ struct Pick: View {
         meshes.forEach { renderer.apply($0.0, $0.1) }
         for l in labels { scene.rootNode.addChildNode(Self.flag(l, unit.text(l.temp))) }
         centre = (lo + hi) / 2; radius = max(length(hi - lo) / 2, 0.3); outward = n
-        let c = SCNCamera(); c.fieldOfView = 50; c.zNear = 0.01; c.zFar = 200; cam.camera = c; scene.rootNode.addChildNode(cam)
+        let c = SCNCamera(); c.fieldOfView = 58; c.projectionDirection = .horizontal; c.zNear = 0.01; c.zFar = 200; cam.camera = c; scene.rootNode.addChildNode(cam)
         view.pointOfView = cam; view.allowsCameraControl = true; view.antialiasingMode = .multisampling4X; look(above: false, animated: false)
     }
     func look(above: Bool, animated: Bool = true) {
         fromAbove = above; view.pointOfView = cam
         // Stand on the side the surfaces face, so walls are seen from inside the room
-        let eye = above ? centre + V3(0, radius * 2.7, 0.001) : centre + normalize(outward + V3(0, 0.42, 0)) * (radius * 2.5)
+        let eye = above ? centre + V3(0, radius * 2.2, 0.001) : centre + normalize(outward + V3(0, 0.42, 0)) * (radius * 2.2)
         let p = Pose.looking(from: eye, at: centre, up: above ? -outward : V3(0, 1, 0))
         SCNTransaction.begin(); SCNTransaction.animationDuration = animated ? 0.6 : 0; cam.simdTransform = p.matrix; SCNTransaction.commit()
         view.defaultCameraController.target = SCNVector3(centre.x, centre.y, centre.z)
