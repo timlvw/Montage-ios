@@ -63,7 +63,7 @@ struct HeatImage: Equatable {
 
 /// How the sensor sits relative to the phone's back camera, in the phone's upright (portrait) directions.
 struct Mounting: Codable, Equatable {
-    var right: Float = -0.10          // metres; the clip holds the sensor left of and below the camera
+    var right: Float = -0.092         // metres; the clip holds the lens 37 mm left of the phone's edge, below its camera
     var up: Float = -0.085
     var yaw: Float = 0                // degrees the sensor aims right of the camera
     var pitch: Float = 0              // degrees it aims above the camera

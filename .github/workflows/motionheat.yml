@@ -4,6 +4,7 @@ on:
   push:
     branches: [motionheat]
     paths: ["MotionHeat/**", ".github/workflows/motionheat.yml"]
+concurrency: { group: motionheat, cancel-in-progress: true }
 permissions:
   contents: write
 defaults: { run: { working-directory: MotionHeat } }
@@ -27,9 +28,10 @@ jobs:
           print(best)")
           echo "UDID=$UDID" >> $GITHUB_ENV
       - name: Unit tests
+        timeout-minutes: 14
         run: |
           set -o pipefail
-          xcodebuild test -project MotionHeat.xcodeproj -scheme MotionHeat -destination "id=$UDID" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO 2>&1 | tee out/logs/test.log | grep -E "error:|warning:|Test Case|Executed|\*\* TEST" || true
+          xcodebuild test -project MotionHeat.xcodeproj -scheme MotionHeat -configuration Release ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES -destination "id=$UDID" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO 2>&1 | tee out/logs/test.log | grep -E "error:|warning:|Test Case|Executed|\*\* TEST" || true
           grep -q "\*\* TEST SUCCEEDED \*\*" out/logs/test.log
       - name: Unsigned app for the iPhone
         if: always()
@@ -40,7 +42,7 @@ jobs:
       - name: Pictures of the demo room
         if: always()
         run: |
-          APP=build/sim/Build/Products/Debug-iphonesimulator/MotionHeat.app; [ -d "$APP" ] || exit 0
+          APP=build/sim/Build/Products/Release-iphonesimulator/MotionHeat.app; [ -d "$APP" ] || exit 0
           xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
           xcrun simctl install "$UDID" "$APP"
@@ -52,7 +54,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          { echo "commit $GITHUB_SHA"; grep -q "TEST SUCCEEDED" out/logs/test.log && echo "TESTS OK" || echo "TESTS FAILED"; grep -q "BUILD SUCCEEDED" out/logs/device.log && echo "DEVICE BUILD OK" || echo "DEVICE BUILD FAILED"; grep -hE "error:" out/logs/*.log | sort -u | head -60; } > out/SUMMARY.txt; cat out/SUMMARY.txt
+          { echo "commit $GITHUB_SHA"; grep -q "TEST SUCCEEDED" out/logs/test.log && echo "TESTS OK" || echo "TESTS FAILED"; grep -q "BUILD SUCCEEDED" out/logs/device.log && echo "DEVICE BUILD OK" || echo "DEVICE BUILD FAILED"; grep -hE "error:|warning:" out/logs/*.log | sort -u | head -60; } > out/SUMMARY.txt; cat out/SUMMARY.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: MotionHeat, path: MotionHeat/out }

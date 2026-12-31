@@ -1,8 +1,13 @@
 import SwiftUI
+import ARKit
 
 @main struct MotionHeatApp: App {
-    @StateObject private var model = ScanModel(demo: ProcessInfo.processInfo.arguments.contains("-demo"))
-    var body: some Scene { WindowGroup { ScanView().environmentObject(model).preferredColorScheme(.dark).tint(.heat) } }
+    var body: some Scene { WindowGroup { if NSClassFromString("XCTestCase") == nil { Root() } else { Text("Testing") } } }
+}
+struct Root: View {
+    // Phones that can't track the room, and the simulator, get the demo room
+    @StateObject private var model = ScanModel(demo: ProcessInfo.processInfo.arguments.contains("-demo") || !ARWorldTrackingConfiguration.isSupported)
+    var body: some View { ScanView().environmentObject(model).preferredColorScheme(.dark).tint(.heat) }
 }
 
 extension Color {
