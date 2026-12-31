@@ -153,7 +153,7 @@ struct SettingsView: View {
                 Stepper("Left of the camera: \(cm(-model.settings.mounting.right)) cm", value: $model.settings.mounting.right, in: -0.25...0.25, step: -0.005)
                 Stepper("Below the camera: \(cm(-model.settings.mounting.up)) cm", value: $model.settings.mounting.up, in: -0.25...0.25, step: -0.005)
             }
-            Section { LabeledContent("Depth scanner", value: model.source.hasDepthScanner ? "Yes, best results" : "No, uses the camera") } footer: { Text("Readings are good to about 4.5 °F (2.5 °C). Shiny metal and glass reflect heat, so they read wrong.") }
+            Section { LabeledContent("Depth scanner", value: model.source.hasDepthScanner ? "Yes, best results" : "No, uses the camera") } footer: { Text("Readings are good to about 4.5 °F (2.5 °C). Small hot spots read too cool, and shiny metal and glass read wrong. Don't use it to judge wiring, a fever or whether something is safe to touch.") }
         }.navigationTitle("Settings").toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
     }
     private func cm(_ m: Float) -> String { String(format: "%.1f", Double(m * 100)) }

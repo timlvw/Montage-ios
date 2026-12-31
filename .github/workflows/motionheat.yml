@@ -4,13 +4,12 @@ on:
   push:
     branches: [motionheat]
     paths: ["MotionHeat/**", ".github/workflows/motionheat.yml"]
-concurrency: { group: motionheat, cancel-in-progress: true }
 permissions:
   contents: write
 defaults: { run: { working-directory: MotionHeat } }
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -39,8 +38,11 @@ jobs:
           xcodebuild build -project MotionHeat.xcodeproj -scheme MotionHeat -configuration Release -sdk iphoneos -derivedDataPath build/dev CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee out/logs/device.log | grep -E "error:|warning:|\*\* BUILD" || true
           grep -q "\*\* BUILD SUCCEEDED \*\*" out/logs/device.log
           mkdir -p Payload && cp -R build/dev/Build/Products/Release-iphoneos/MotionHeat.app Payload/ && zip -qry out/MotionHeat.ipa Payload && ls -l out/MotionHeat.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: MotionHeat-app, path: MotionHeat/out/MotionHeat.ipa }
       - name: Pictures of the demo room
         if: always()
+        timeout-minutes: 15
         run: |
           APP=build/sim/Build/Products/Release-iphonesimulator/MotionHeat.app; [ -d "$APP" ] || exit 0
           xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b
