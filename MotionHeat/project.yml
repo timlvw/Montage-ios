@@ -1,0 +1,44 @@
+# XcodeGen project. The cloud build runs `xcodegen generate` here; on a Mac: `brew install xcodegen` first.
+name: MotionHeat
+options:
+  deploymentTarget: { iOS: "18.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+targets:
+  MotionHeat:
+    type: application
+    platform: iOS
+    sources: [App, Core, Assets.xcassets]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: MotionHeat
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSCameraUsageDescription: MotionHeat uses the camera to find walls and objects, so it can paint the heat onto them.
+        NSBluetoothAlwaysUsageDescription: MotionHeat reads the temperatures from your heat sensor board over Bluetooth.
+        NSPhotoLibraryAddUsageDescription: Lets you save pictures of your heat maps to Photos.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.motionheat.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+  MotionHeatTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{ target: MotionHeat }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.motionheat.app.tests } }
+schemes:
+  MotionHeat:
+    build: { targets: { MotionHeat: all } }
+    test: { targets: [MotionHeatTests] }

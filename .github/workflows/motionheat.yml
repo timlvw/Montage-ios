@@ -1,0 +1,58 @@
+# Builds the MotionHeat app on a GitHub Mac: unit tests, pictures of the app in its demo room, and an unsigned .ipa for Sideloadly.
+name: MotionHeat
+on:
+  push:
+    branches: [motionheat]
+    paths: ["MotionHeat/**", ".github/workflows/motionheat.yml"]
+permissions:
+  contents: write
+defaults: { run: { working-directory: MotionHeat } }
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Newest Xcode, project, simulator
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"; xcodebuild -version
+          mkdir -p out/logs out/shots; brew install xcodegen; xcodegen generate
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          best=''
+          for rt,devs in json.load(sys.stdin)['devices'].items():
+              if 'iOS' in rt:
+                  for x in devs:
+                      if x['name'].startswith('iPhone') and 'Pro' in x['name'] and 'Max' not in x['name']: best=x['udid']
+          print(best)")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test -project MotionHeat.xcodeproj -scheme MotionHeat -destination "id=$UDID" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO 2>&1 | tee out/logs/test.log | grep -E "error:|warning:|Test Case|Executed|\*\* TEST" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" out/logs/test.log
+      - name: Unsigned app for the iPhone
+        if: always()
+        run: |
+          xcodebuild build -project MotionHeat.xcodeproj -scheme MotionHeat -configuration Release -sdk iphoneos -derivedDataPath build/dev CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee out/logs/device.log | grep -E "error:|warning:|\*\* BUILD" || true
+          grep -q "\*\* BUILD SUCCEEDED \*\*" out/logs/device.log
+          mkdir -p Payload && cp -R build/dev/Build/Products/Release-iphoneos/MotionHeat.app Payload/ && zip -qry out/MotionHeat.ipa Payload && ls -l out/MotionHeat.ipa
+      - name: Pictures of the demo room
+        if: always()
+        run: |
+          APP=build/sim/Build/Products/Debug-iphonesimulator/MotionHeat.app; [ -d "$APP" ] || exit 0
+          xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
+          xcrun simctl install "$UDID" "$APP"
+          for S in start align scan settings maps review; do
+            xcrun simctl launch --stderr="$PWD/out/logs/$S.err" "$UDID" com.motionheat.app -demo -screen $S; sleep $([ $S = scan ] && echo 45 || ([ $S = maps ] || [ $S = review ]) && echo 60 || echo 20)
+            xcrun simctl io "$UDID" screenshot "out/shots/$S.png"; xcrun simctl terminate "$UDID" com.motionheat.app || true
+          done
+          ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i motionheat | head -4 | while read f; do cp "$HOME/Library/Logs/DiagnosticReports/$f" out/logs/; done
+      - name: Summary
+        if: always()
+        run: |
+          { echo "commit $GITHUB_SHA"; grep -q "TEST SUCCEEDED" out/logs/test.log && echo "TESTS OK" || echo "TESTS FAILED"; grep -q "BUILD SUCCEEDED" out/logs/device.log && echo "DEVICE BUILD OK" || echo "DEVICE BUILD FAILED"; grep -hE "error:" out/logs/*.log | sort -u | head -60; } > out/SUMMARY.txt; cat out/SUMMARY.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: MotionHeat, path: MotionHeat/out }
