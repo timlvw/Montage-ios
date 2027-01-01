@@ -34,10 +34,10 @@ jobs:
           grep -q "\*\* TEST SUCCEEDED \*\*" out/logs/test.log
       - name: The depth model outside the simulator
         if: always()
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
-          swiftc -O Tools/judge.swift -o build/judge && build/judge Models/DepthAnythingV2SmallF16.mlmodelc /tmp/motionheat-kept 2>&1 | tee out/logs/judge.log || true
           cp -R /tmp/motionheat-kept out/kept || true
+          set -o pipefail; mkdir -p build; swiftc -O Core/*.swift App/DepthEstimator.swift Tools/judge/main.swift -o build/judge && build/judge Models/DepthAnythingV2SmallF16.mlmodelc 2>&1 | tee out/logs/judge.log
       - name: Unsigned app for the iPhone
         if: always()
         run: |
@@ -49,7 +49,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          { echo "commit $GITHUB_SHA"; grep -q "TEST SUCCEEDED" out/logs/test.log && echo "TESTS OK" || echo "TESTS FAILED"; grep -q "BUILD SUCCEEDED" out/logs/device.log && echo "DEVICE BUILD OK" || echo "DEVICE BUILD FAILED"; grep -hE "error:|warning:" out/logs/*.log | sort -u | head -60; } > out/SUMMARY.txt; cat out/SUMMARY.txt
+          { echo "commit $GITHUB_SHA"; grep -q "TEST SUCCEEDED" out/logs/test.log && echo "TESTS OK" || echo "TESTS FAILED"; grep -q "BUILD SUCCEEDED" out/logs/device.log && echo "DEVICE BUILD OK" || echo "DEVICE BUILD FAILED"; tail -1 out/logs/judge.log; grep -hE "error:|warning:" out/logs/*.log | sort -u | head -60; } > out/SUMMARY.txt; cat out/SUMMARY.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: MotionHeat, path: MotionHeat/out }

@@ -4,7 +4,7 @@ import CoreVideo
 import SceneKit
 @testable import MotionHeat
 
-/// What only runs on Apple's systems: the depth model itself, pictures, and the files other programs open.
+/// What only runs on Apple's systems: pictures, and the files other programs open.
 final class PhoneTests: XCTestCase {
     /// Files to look at elsewhere; the simulator shares the Mac's disk.
     static let kept: URL = { let u = URL(fileURLWithPath: "/tmp/motionheat-kept"); try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u }()
@@ -29,29 +29,14 @@ final class PhoneTests: XCTestCase {
             for (k, top) in [0, 1 - share].enumerated() {
                 let t = Date(), b = try XCTUnwrap(DepthEstimator.piece(of: stored, top: top)), took = Date().timeIntervalSince(t)
                 CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
-                let s = CVPixelBufferGetBytesPerRow(b), d = try XCTUnwrap(CVPixelBufferGetBaseAddress(b)).assumingMemoryBound(to: UInt8.self); var off: Float = 0, count: Float = 0, file = Data()
-                for y in 0..<h { file.append(d + y * s, count: w * 4) }; try file.write(to: Self.kept.appendingPathComponent("fed\(n)\(k).bgra"))
+                let s = CVPixelBufferGetBytesPerRow(b), d = try XCTUnwrap(CVPixelBufferGetBaseAddress(b)).assumingMemoryBound(to: UInt8.self); var off: Float = 0, count: Float = 0
                 for y in stride(from: 4, to: h, by: 9) { for x in stride(from: 4, to: w, by: 9) { let u: Float = (Float(x) + 0.5) / Float(w), v: Float = (Float(y) + 0.5) / Float(h), c: V3 = p.colour(u, Float(top) + v * Float(share)), q = d + y * s + x * 4; let got = V3(Float(q[2]), Float(q[1]), Float(q[0])), miss: V3 = got - c; off += abs(miss.x); off += abs(miss.y); off += abs(miss.z); count += 3 } }
                 print(String(format: "cut, turned and shrunk: view %d part %d, colours %.1f of 255 off, %.1f ms", n, k, off / count, took * 1000)); XCTAssertLessThan(off / count, 7)
             }
         }
     }
 
-    func testDepthModelJudgesTheRoom() throws {
-        let room = DemoRoom(furnished: true), model = try XCTUnwrap(DepthEstimator(units: .cpuOnly), "the model is missing from the app")
-        let share = Float(DepthEstimator.share), C = DepthEstimator.cols, R = DepthEstimator.rows
-        for (n, cam) in Self.views.enumerated() {
-            let stored = try Self.camera(DemoRoom.Picture(room: room, camera: cam))
-            for k in 0..<2 {
-                let top: Float = k == 0 ? 0 : 1 - share, near = try XCTUnwrap(model.near(camera: stored, top: Double(top)))
-                let raw = near.withUnsafeBytes { Data($0) }; try raw.write(to: Self.kept.appendingPathComponent("near\(n)\(k).f32"))
-                let v = GuessTests.half(room, cam, top: top, share: share, cols: C, rows: R); var g = Dice(seed: 3)
-                let fit = DepthGuess.metres(near: near, cols: C, rows: R, anchors: GuessTests.tracked(v, 80, &g))
-                let off: Float = GuessTests.middleError(fit?.z ?? [], v.z), low: Float = near.min() ?? 0, high: Float = near.max() ?? 0, trust: Float = fit?.trust ?? 0
-                print(String(format: "depth model: view %d part %d, answers %.3f to %.3f, typical error %.1f %%, trust %.2f", n, k, low, high, off * 100, trust)); XCTAssertLessThan(off, 0.05)
-            }
-        }
-    }
+    // The depth model itself is checked by Tools/judge, outside the simulator: on Intel Macs the simulator gets its arithmetic wrong
 
     func testFinishedRoomSavesAndExports() throws {
         let model = RoomTests.build(seconds: 6), s = try XCTUnwrap(model.summary()), info = HeatMapFile.Info(name: "Test", date: Date(timeIntervalSince1970: 1_800_000_000), cellSize: 0.04, range: .fitting(low: s.stats.low, high: s.stats.high), labels: [], average: s.stats.average, area: s.stats.area)

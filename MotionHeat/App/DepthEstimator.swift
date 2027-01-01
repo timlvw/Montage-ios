@@ -9,8 +9,8 @@ final class DepthEstimator {
     static let share = (3.0 / 4.0) * Double(height) / Double(width)
     static let cols = 129, rows = 98
 
-    init?(units: MLComputeUnits = .all) {
-        guard let u = Bundle.main.url(forResource: "DepthAnythingV2SmallF16", withExtension: "mlmodelc") else { return nil }
+    init?(units: MLComputeUnits = .all, from file: URL? = Bundle.main.url(forResource: "DepthAnythingV2SmallF16", withExtension: "mlmodelc")) {
+        guard let u = file else { return nil }
         let c = MLModelConfiguration(); c.computeUnits = units
         guard let m = try? MLModel(contentsOf: u, configuration: c) else { return nil }; model = m
     }

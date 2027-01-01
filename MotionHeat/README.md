@@ -6,6 +6,7 @@ The board streams its 64 temperatures over Bluetooth. ARKit supplies the phone's
 - `Core/` plain Swift: packet decoding, sensor optics, the room model (shape, picture and heat), depth scaling, file formats, a simulated room. Also builds and tests on Linux.
 - `App/` SwiftUI, ARKit, SceneKit, Core ML, CoreBluetooth. Run with `-demo` to use the simulated room.
 - `Tests/` decode a packet made by the firmware's own struct, and check finished rooms against the simulated room's real shape, colours and temperatures.
+- `Tools/judge/` runs the app's own camera-only path (picture, depth model, metres) on a Mac and compares it with the simulated room. The simulator on Intel Macs gets the model's arithmetic wrong, so it can't be checked there.
 - `fetch-model.sh` downloads the depth model, checks it and compiles it. Run it before `xcodegen generate`; the model itself is not in this repository.
 
 Finished rooms can be shared as GLB (Windows, Blender, web), USDZ (iPhone, Mac), a picture or a table of temperatures.
