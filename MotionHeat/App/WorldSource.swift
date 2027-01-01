@@ -3,7 +3,8 @@ import SceneKit
 import UIKit
 
 /// One look at the room, ready to be built in.
-struct Look {
+/// Made on one queue and handed to the next, never shared.
+struct Look: @unchecked Sendable {
     enum Shape {
         case measured(DepthView)
         /// Near and far without a scale, the points whose distance is known, and the flat surfaces the phone has found.

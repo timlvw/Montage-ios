@@ -88,7 +88,7 @@ struct ReviewView: View {
     }
     private func item(_ k: Export.Kind) -> Export {
         var url: URL?; if case .saved(let m) = subject { url = m.url }
-        return Export(name: title, url: url, room: stage.room, kind: k, unit: model.settings.unit, palette: model.settings.palette, heat: heat, shot: stage.picture)
+        return Export(name: title, url: url, room: stage.room, kind: k, unit: model.settings.unit, palette: model.settings.palette, heat: heat, shot: { [stage] in stage.picture() })
     }
     private var shareMenu: some View {
         Menu {
@@ -165,7 +165,9 @@ struct Pick: View {
         SCNTransaction.begin(); SCNTransaction.animationDuration = animated ? 0.6 : 0; cam.simdTransform = p.matrix; SCNTransaction.commit()
         view.defaultCameraController.target = SCNVector3(centre.x, centre.y, centre.z)
     }
-    nonisolated func picture() -> UIImage? { DispatchQueue.main.sync { MainActor.assumeIsolated { view.snapshot() } } }
+    nonisolated func picture() -> UIImage? {
+        let take: @Sendable () -> UIImage? = { MainActor.assumeIsolated { self.view.snapshot() } }; return Thread.isMainThread ? take() : DispatchQueue.main.sync(execute: take)
+    }
 
     private static func flag(_ l: TempLabel, _ s: String) -> SCNNode {
         let font = UIFont.systemFont(ofSize: 44, weight: .bold), size = (s as NSString).size(withAttributes: [.font: font]), box = CGSize(width: size.width + 40, height: 66)

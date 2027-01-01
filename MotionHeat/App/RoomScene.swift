@@ -13,7 +13,10 @@ final class FinishedRoom: Identifiable, @unchecked Sendable {
     init(_ d: Data) throws {
         let f = try RoomFile(d); guard let i = UIImage(data: f.image)?.cgImage, i.width == f.mesh.wide, i.height == f.mesh.wide else { throw HeatMapFile.Problem.notAMap }
         var px = [UInt8](repeating: 255, count: i.width * i.height * 4)
-        let ok = px.withUnsafeMutableBytes { p in CGContext(data: p.baseAddress, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue).map { $0.interpolationQuality = .none; $0.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height)) } != nil }
+        let ok = px.withUnsafeMutableBytes { (p: UnsafeMutableRawBufferPointer) -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let c = CGContext(data: p.baseAddress, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            c.interpolationQuality = .none; c.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height)); return true
+        }
         guard ok else { throw HeatMapFile.Problem.notAMap }
         var m = f.mesh; m.picture = px; mesh = m; info = f.info; image = i; png = f.image
     }
