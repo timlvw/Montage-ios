@@ -18,7 +18,7 @@ final class PhoneTests: XCTestCase {
                 var truth = [Float](repeating: 0, count: C * R); for r in 0..<R { for c in 0..<C { let q = base.ray(c, r), side: V3 = cam.right * q.x, high: V3 = cam.up * q.y, way: V3 = cam.forward + side + high, d: V3 = way / (way * way).sum().squareRoot(); if let h = room.hit(from: cam.origin, along: d) { truth[r * C + c] = h.distance * (d * cam.forward).sum() } } }
                 var g = Dice(seed: 3); let anchors = (0..<80).compactMap { _ -> Anchor? in let c = Int.random(in: 0..<C, using: &g), r = Int.random(in: 0..<R, using: &g), z = truth[r * C + c]; return z > 0 ? Anchor(x: (Float(c) + 0.5) / Float(C), y: (Float(r) + 0.5) / Float(R), z: z * Float.random(in: 0.98...1.02, using: &g), weight: 1) : nil }
                 let fit = try XCTUnwrap(DepthGuess.metres(near: near, cols: C, rows: R, anchors: anchors)), e = zip(fit.z, truth).filter { $0 > 0 && $1 > 0 }.map { abs($0 / $1 - 1) }.sorted(), mid = e[e.count / 2]
-                print(String(format: "depth model, view %d from %.2f: typical error %.1f %%, trust %.2f, %.0f ms on this Mac", n, top, mid * 100, fit.trust, took * 1000)); XCTAssertLessThan(mid, 0.09)
+                print(String(format: "depth model, view %d from %.2f: typical error %.1f %%, trust %.2f, %.0f ms on this Mac", n, top, mid * 100, fit.trust, took * 1000)); XCTAssertLessThan(mid, 0.07)
             }
         }
     }

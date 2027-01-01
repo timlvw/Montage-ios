@@ -5,7 +5,6 @@ import CoreML
 /// Runs the depth model on a piece of the camera's picture. Nothing leaves the phone.
 final class DepthEstimator {
     private let model: MLModel, context = CIContext(options: [.cacheIntermediates: false])
-    private var input: CVPixelBuffer?
     static let width = 518, height = 392                       // what the model takes
     /// One half of the upright picture has just the model's shape.
     static let share = (3.0 / 4.0) * Double(height) / Double(width)
@@ -15,18 +14,19 @@ final class DepthEstimator {
         guard let u = Bundle.main.url(forResource: "DepthAnythingV2SmallF16", withExtension: "mlmodelc") else { return nil }
         let c = MLModelConfiguration(); c.computeUnits = units
         guard let m = try? MLModel(contentsOf: u, configuration: c) else { return nil }; model = m
-        CVPixelBufferCreate(nil, Self.width, Self.height, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGImageCompatibilityKey: true] as CFDictionary, &input)
-        if input == nil { return nil }
     }
 
     /// Bigger means nearer. `top` is where the piece starts, 0...1 down the upright picture.
     func near(camera: CVPixelBuffer, top: Double) -> [Float]? { near(upright: CIImage(cvPixelBuffer: camera).oriented(.right), top: top, share: Self.share) }
 
     func near(upright: CIImage, top: Double, share: Double) -> [Float]? {
-        guard let input else { return nil }
+        // A new one every time: when one was used again and again, Core ML went on answering for an earlier picture
+        var made: CVPixelBuffer?; CVPixelBufferCreate(nil, Self.width, Self.height, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGImageCompatibilityKey: true] as CFDictionary, &made)
+        guard let input = made else { return nil }
         let e = upright.extent, piece = CGRect(x: e.minX, y: e.minY + e.height * (1 - top - share), width: e.width, height: e.height * share)
         let image = upright.cropped(to: piece).transformed(by: CGAffineTransform(translationX: -piece.minX, y: -piece.minY)).transformed(by: CGAffineTransform(scaleX: Double(Self.width) / piece.width, y: Double(Self.height) / piece.height))
         context.render(image, to: input, bounds: CGRect(x: 0, y: 0, width: Self.width, height: Self.height), colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        CVPixelBufferLockBaseAddress(input, .readOnly); CVPixelBufferUnlockBaseAddress(input, .readOnly)      // waits until the drawing is done
         guard let f = try? MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: input)]), let r = try? model.prediction(from: f), let out = r.featureValue(for: "depth")?.imageBufferValue else { return nil }
         return Self.shrink(out)
     }
