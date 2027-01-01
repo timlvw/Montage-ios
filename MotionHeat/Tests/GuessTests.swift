@@ -18,6 +18,16 @@ final class GuessTests: XCTestCase {
             return Anchor(x: (Float(c) + 0.5) / Float(v.cols), y: (Float(r) + 0.5) / Float(v.rows), z: z * (k % 12 == 5 ? Float.random(in: 0.5...1.6, using: &g) : Float.random(in: 0.975...1.025, using: &g)), weight: 1)
         }
     }
+    /// Half of the upright picture, with the demo room's real distances.
+    static func half(_ room: DemoRoom, _ cam: Pose, top: Float, share: Float, cols: Int, rows: Int) -> DepthView {
+        let focal = SIMD2<Float>(0.5 / DemoRoom.view.x, 0.5 / DemoRoom.view.y / share), middle = SIMD2<Float>(0.5, (0.5 - top) / share)
+        var v = DepthView(cols: cols, rows: rows, z: [Float](repeating: 0, count: cols * rows), focal: focal, middle: middle, pose: cam)
+        for r in 0..<rows { for c in 0..<cols {
+            let q = v.ray(c, r), side: V3 = cam.right * q.x, high: V3 = cam.up * q.y; var way: V3 = cam.forward + side; way += high; let d: V3 = normalize(way)
+            if let h = room.hit(from: cam.origin, along: d) { v.z[r * cols + c] = h.distance * dot(d, cam.forward) }
+        } }
+        return v
+    }
     static func middleError(_ z: [Float], _ truth: [Float]) -> Float { let e = zip(z, truth).filter { $0 > 0 && $1 > 0 }.map { abs($0 / $1 - 1) }.sorted(); return e.isEmpty ? 1 : e[e.count / 2] }
 
     func testScaleIsFoundAgain() throws {
@@ -61,8 +71,7 @@ final class GuessTests: XCTestCase {
             let parts = [FlatPart(centre: V3(0.01, 0.012, -2), along: V3(1, 0, 0), across: V3(0, 0, -1), half: SIMD2(2, 1.6)), FlatPart(centre: V3(0, 1.2, -3.59), along: V3(1, 0, 0), across: V3(0, 1, 0), half: SIMD2(2.1, 1.2))]
             for i in 0..<400 {
                 let cam = DemoRoom.sweep(Float(i) / 10), s = m.sensorPose(camera: cam), top: Float = i % 2 == 0 ? 0 : 1 - share, C = 65, R = 49
-                var v = DepthView(cols: C, rows: R, z: [Float](repeating: 0, count: C * R), focal: SIMD2(0.5 / DemoRoom.view.x, 0.5 / DemoRoom.view.y / share), middle: SIMD2(0.5, (0.5 - top) / share), pose: cam)
-                for r in 0..<R { for c in 0..<C { let q = v.ray(c, r); let a: V3 = cam.right * q.x, b: V3 = cam.up * q.y; let way: V3 = cam.forward + a + b; let d: V3 = normalize(way); if let h = room.hit(from: cam.origin, along: d) { v.z[r * C + c] = h.distance * dot(d, cam.forward) } } }
+                var v = Self.half(room, cam, top: top, share: share, cols: C, rows: R)
                 let near = Self.judged(v, &g), points = Self.tracked(v, 35, &g) + DepthGuess.anchors(from: model, view: v)
                 guard let f = DepthGuess.metres(near: near, cols: C, rows: R, anchors: points) else { lost += 1; continue }
                 v.z = f.z; if flat { v = DepthGuess.flatten(v, onto: parts) }; model.look(v, photo: NoPhoto(), steady: 1, heat: room.heat(sensor: s, noise: 0.5), sensor: s)

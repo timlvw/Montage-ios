@@ -38,16 +38,17 @@ final class PhoneTests: XCTestCase {
     }
 
     func testDepthModelJudgesTheRoom() throws {
-        let room = DemoRoom(furnished: true), model = try XCTUnwrap(DepthEstimator(units: .cpuOnly), "the model is missing from the app"), share = Float(DepthEstimator.share), C = DepthEstimator.cols, R = DepthEstimator.rows
+        let room = DemoRoom(furnished: true), model = try XCTUnwrap(DepthEstimator(units: .cpuOnly), "the model is missing from the app")
+        let share = Float(DepthEstimator.share), C = DepthEstimator.cols, R = DepthEstimator.rows
         for (n, cam) in Self.views.enumerated() {
             let stored = try Self.camera(DemoRoom.Picture(room: room, camera: cam))
-            for (k, top) in [0, 1 - share].enumerated() {
-                let near = try XCTUnwrap(model.near(camera: stored, top: Double(top))); try near.withUnsafeBytes { Data($0) }.write(to: Self.kept.appendingPathComponent("near\(n)\(k).f32"))
-                let base = DepthView(cols: C, rows: R, z: [], focal: SIMD2(0.5 / DemoRoom.view.x, 0.5 / DemoRoom.view.y / share), middle: SIMD2(0.5, (0.5 - top) / share), pose: cam)
-                var truth = [Float](repeating: 0, count: C * R); for r in 0..<R { for c in 0..<C { let q = base.ray(c, r), side: V3 = cam.right * q.x, high: V3 = cam.up * q.y, way: V3 = cam.forward + side + high, d: V3 = way / (way * way).sum().squareRoot(); if let h = room.hit(from: cam.origin, along: d) { truth[r * C + c] = h.distance * (d * cam.forward).sum() } } }
-                var g = Dice(seed: 3); let anchors = (0..<80).compactMap { _ -> Anchor? in let c = Int.random(in: 0..<C, using: &g), r = Int.random(in: 0..<R, using: &g), z = truth[r * C + c]; return z > 0 ? Anchor(x: (Float(c) + 0.5) / Float(C), y: (Float(r) + 0.5) / Float(R), z: z * Float.random(in: 0.98...1.02, using: &g), weight: 1) : nil }
-                let fit = DepthGuess.metres(near: near, cols: C, rows: R, anchors: anchors), e = zip(fit?.z ?? [], truth).filter { $0 > 0 && $1 > 0 }.map { abs($0 / $1 - 1) }.sorted(), mid = e.isEmpty ? 1 : e[e.count / 2]
-                print(String(format: "depth model: view %d part %d, answers %.3f to %.3f, typical error %.1f %%, trust %.2f", n, k, near.min() ?? 0, near.max() ?? 0, mid * 100, fit?.trust ?? 0)); XCTAssertLessThan(mid, 0.05)
+            for k in 0..<2 {
+                let top: Float = k == 0 ? 0 : 1 - share, near = try XCTUnwrap(model.near(camera: stored, top: Double(top)))
+                let raw = near.withUnsafeBytes { Data($0) }; try raw.write(to: Self.kept.appendingPathComponent("near\(n)\(k).f32"))
+                let v = GuessTests.half(room, cam, top: top, share: share, cols: C, rows: R); var g = Dice(seed: 3)
+                let fit = DepthGuess.metres(near: near, cols: C, rows: R, anchors: GuessTests.tracked(v, 80, &g))
+                let off: Float = GuessTests.middleError(fit?.z ?? [], v.z), low: Float = near.min() ?? 0, high: Float = near.max() ?? 0, trust: Float = fit?.trust ?? 0
+                print(String(format: "depth model: view %d part %d, answers %.3f to %.3f, typical error %.1f %%, trust %.2f", n, k, low, high, off * 100, trust)); XCTAssertLessThan(off, 0.05)
             }
         }
     }
@@ -56,7 +57,7 @@ final class PhoneTests: XCTestCase {
         let model = RoomTests.build(seconds: 6), s = try XCTUnwrap(model.summary()), info = HeatMapFile.Info(name: "Test", date: Date(timeIntervalSince1970: 1_800_000_000), cellSize: 0.04, range: .fitting(low: s.stats.low, high: s.stats.high), labels: [], average: s.stats.average, area: s.stats.area)
         let f = try XCTUnwrap(FinishedRoom(mesh: model.finished(), info: info)), d = try f.encoded(name: "Shop"), back = try FinishedRoom(d)
         XCTAssertEqual(back.info.name, "Shop"); XCTAssertEqual(back.mesh.faces, f.mesh.faces)
-        let worst = zip(back.mesh.picture, f.mesh.picture).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }; XCTAssertLessThanOrEqual(worst, 2, "the picture changed on its way through the file")
+        let a = back.mesh.picture, b = f.mesh.picture; var worst = a.count == b.count ? 0 : 255; for i in 0..<min(a.count, b.count) { let d = Int(a[i]) - Int(b[i]); worst = max(worst, abs(d)) }; XCTAssertLessThanOrEqual(worst, 2, "the picture changed on its way through the file")
         let usdz = Self.kept.appendingPathComponent("room.usdz"), glb = try f.glb(heat: 0.6, palette: .iron); try glb.write(to: Self.kept.appendingPathComponent("room.glb"))
         try f.writeUSDZ(to: usdz, heat: 0.6, palette: .iron); let scene = try SCNScene(url: usdz); var parts = 0; scene.rootNode.enumerateHierarchy { n, _ in if let g = n.geometry { parts += g.elements.reduce(0) { $0 + $1.primitiveCount } } }
         print("saved room \(d.count / 1024) KB, GLB \(glb.count / 1024) KB, USDZ \((try? Data(contentsOf: usdz).count / 1024) ?? 0) KB with \(parts) triangles"); XCTAssertEqual(parts, f.mesh.faces.count * 2)
