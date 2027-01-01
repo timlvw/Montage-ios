@@ -16,7 +16,7 @@ final class PhoneTests: XCTestCase {
         CVPixelBufferLockBaseAddress(b, []); defer { CVPixelBufferUnlockBaseAddress(b, []) }
         let y = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(b, 0)).assumingMemoryBound(to: UInt8.self), c = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(b, 1)).assumingMemoryBound(to: UInt8.self), ys = CVPixelBufferGetBytesPerRowOfPlane(b, 0), cs = CVPixelBufferGetBytesPerRowOfPlane(b, 1)
         for j in 0..<h { for i in 0..<w {
-            let k: V3 = p.colour(1 - (Float(j) + 0.5) / Float(h), (Float(i) + 0.5) / Float(w)), l: Float = 0.299 * k.x + 0.587 * k.y + 0.114 * k.z; y[j * ys + i] = UInt8(min(max(l, 0), 255))
+            let u: Float = (Float(j) + 0.5) / Float(h), v: Float = (Float(i) + 0.5) / Float(w), k: V3 = p.colour(1 - u, v), weigh = V3(0.299, 0.587, 0.114), l: Float = (k * weigh).sum(); y[j * ys + i] = UInt8(min(max(l, 0), 255))
             if i % 2 == 0, j % 2 == 0 { let cb: Float = 128 + (k.z - l) / 1.772, cr: Float = 128 + (k.x - l) / 1.402; c[j / 2 * cs + i] = UInt8(min(max(cb, 0), 255)); c[j / 2 * cs + i + 1] = UInt8(min(max(cr, 0), 255)) }
         } }
         return b
@@ -31,7 +31,7 @@ final class PhoneTests: XCTestCase {
                 CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
                 let s = CVPixelBufferGetBytesPerRow(b), d = try XCTUnwrap(CVPixelBufferGetBaseAddress(b)).assumingMemoryBound(to: UInt8.self); var off: Float = 0, count: Float = 0, file = Data()
                 for y in 0..<h { file.append(d + y * s, count: w * 4) }; try file.write(to: Self.kept.appendingPathComponent("fed\(n)\(k).bgra"))
-                for y in stride(from: 4, to: h, by: 9) { for x in stride(from: 4, to: w, by: 9) { let c = p.colour((Float(x) + 0.5) / Float(w), Float(top) + (Float(y) + 0.5) / Float(h) * Float(share)), q = d + y * s + x * 4; off += abs(Float(q[2]) - c.x) + abs(Float(q[1]) - c.y) + abs(Float(q[0]) - c.z); count += 3 } }
+                for y in stride(from: 4, to: h, by: 9) { for x in stride(from: 4, to: w, by: 9) { let u: Float = (Float(x) + 0.5) / Float(w), v: Float = (Float(y) + 0.5) / Float(h), c: V3 = p.colour(u, Float(top) + v * Float(share)), q = d + y * s + x * 4; let got = V3(Float(q[2]), Float(q[1]), Float(q[0])), miss: V3 = got - c; off += abs(miss.x); off += abs(miss.y); off += abs(miss.z); count += 3 } }
                 print(String(format: "cut, turned and shrunk: view %d part %d, colours %.1f of 255 off, %.1f ms", n, k, off / count, took * 1000)); XCTAssertLessThan(off / count, 7)
             }
         }

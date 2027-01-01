@@ -32,14 +32,19 @@ final class DepthEstimator {
         let y = yp.assumingMemoryBound(to: UInt8.self), c = cp.assumingMemoryBound(to: UInt8.self), o = op.assumingMemoryBound(to: UInt8.self)
         let ys = CVPixelBufferGetBytesPerRowOfPlane(b, 0), cs = CVPixelBufferGetBytesPerRowOfPlane(b, 1), os = CVPixelBufferGetBytesPerRow(out), w = CVPixelBufferGetWidthOfPlane(b, 0), h = CVPixelBufferGetHeightOfPlane(b, 0)
         // Each new pixel averages the few it covers
-        let n = max(1, Int((Double(h) / Double(width)).rounded())), part = Int32(n * n)
-        let across = (0..<width).map { min(max(Int((1 - (Double($0) + 0.5) / Double(width)) * Double(h) - Double(n) / 2), 0), h - n) }
+        let n: Int = max(1, Int((Double(h) / Double(width)).rounded())), half = Double(n) / 2, part = Int32(n * n)
+        func spot(_ at: Double, _ size: Int) -> Int { let i = Int(at * Double(size) - half); return min(max(i, 0), size - n) }
+        var across = [Int](repeating: 0, count: width)
+        for x in 0..<width { let u: Double = (Double(x) + 0.5) / Double(width); across[x] = spot(1 - u, h) }
+        func byte(_ v: Int32) -> UInt8 { UInt8(min(max(v >> 10, 0), 255)) }
         for r in 0..<height {
-            let i = min(max(Int((top + (Double(r) + 0.5) / Double(height) * share) * Double(w) - Double(n) / 2), 0), w - n), line = o + r * os, ci = ((i + n / 2) >> 1) * 2
+            let down: Double = (Double(r) + 0.5) / Double(height), i = spot(top + down * share, w), line = o + r * os, ci = ((i + n / 2) >> 1) * 2
             for x in 0..<width {
-                let j = across[x]; var l: Int32 = 0; for q in 0..<n { let p = y + (j + q) * ys + i; for k in 0..<n { l += Int32(p[k]) } }
-                let uv = c + ((j + n / 2) >> 1) * cs + ci, cb = Int32(uv[0]) - 128, cr = Int32(uv[1]) - 128, lum = l * 1024 / part, d = line + x * 4
-                d[0] = UInt8(min(max((lum + 1815 * cb) >> 10, 0), 255)); d[1] = UInt8(min(max((lum - 352 * cb - 731 * cr) >> 10, 0), 255)); d[2] = UInt8(min(max((lum + 1436 * cr) >> 10, 0), 255)); d[3] = 255
+                let j = across[x]; var l: Int32 = 0
+                for q in 0..<n { let p = y + (j + q) * ys + i; for k in 0..<n { l += Int32(p[k]) } }
+                let uv = c + ((j + n / 2) >> 1) * cs + ci, cb: Int32 = Int32(uv[0]) - 128, cr: Int32 = Int32(uv[1]) - 128, lum: Int32 = l * 1024 / part, d = line + x * 4
+                let blue: Int32 = lum + 1815 * cb, red: Int32 = lum + 1436 * cr; var green: Int32 = lum - 352 * cb; green -= 731 * cr
+                d[0] = byte(blue); d[1] = byte(green); d[2] = byte(red); d[3] = 255
             }
         }
         return out

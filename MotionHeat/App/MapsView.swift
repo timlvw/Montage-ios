@@ -51,9 +51,11 @@ struct ReviewView: View {
     private var info: HeatMapFile.Info { switch subject { case .saved(let m): return m.info; case .built(let f): return f.info } }
     private var title: String { if case .built = subject { return "Your room" }; return info.name }
     var body: some View {
-        ZStack(alignment: .bottom) {
-            SceneHost(view: stage.view).ignoresSafeArea(edges: .bottom)
-            if let f = stage.failure { ContentUnavailableView("Can't open this map", systemImage: "exclamationmark.triangle", description: Text(f)).background(Color.panel) }
+        VStack(spacing: 0) {
+            ZStack {
+                SceneHost(view: stage.view)
+                if let f = stage.failure { ContentUnavailableView("Can't open this map", systemImage: "exclamationmark.triangle", description: Text(f)).background(Color.panel) }
+            }
             VStack(spacing: 14) {
                 if stage.room != nil {
                     VStack(spacing: 4) {
@@ -68,7 +70,7 @@ struct ReviewView: View {
                     Pick(title: "3D view", icon: "cube", on: !stage.fromAbove) { stage.look(above: false) }
                     Pick(title: "From above", icon: "arrow.down.to.line", on: stage.fromAbove) { stage.look(above: true) }
                 }
-            }.padding(16).background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 22)).padding(14)
+            }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 10)
         }
         .background(Color.black).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
