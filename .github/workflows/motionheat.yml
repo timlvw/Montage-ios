@@ -10,13 +10,13 @@ defaults: { run: { working-directory: MotionHeat } }
 jobs:
   build:
     runs-on: macos-15-intel   # the Apple-silicon ones were too busy to start on 2026-12-31
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - name: Newest Xcode, project, simulator
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"; xcodebuild -version
-          mkdir -p out/logs out/shots; brew install xcodegen; xcodegen generate
+          mkdir -p out/logs out/shots; ./fetch-model.sh; brew install xcodegen; xcodegen generate
           UDID=$(xcrun simctl list devices available -j | python3 -c "
           import json,sys
           best=''
@@ -27,7 +27,7 @@ jobs:
           print(best)")
           echo "UDID=$UDID" >> $GITHUB_ENV
       - name: Unit tests
-        timeout-minutes: 14
+        timeout-minutes: 20
         run: |
           set -o pipefail
           xcodebuild test -project MotionHeat.xcodeproj -scheme MotionHeat -configuration Release ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES -destination "id=$UDID" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO 2>&1 | tee out/logs/test.log | grep -E "error:|warning:|Test Case|Executed|\*\* TEST" || true
@@ -42,14 +42,14 @@ jobs:
         with: { name: MotionHeat-app, path: MotionHeat/out/MotionHeat.ipa }
       - name: Pictures of the demo room
         if: always()
-        timeout-minutes: 15
+        timeout-minutes: 22
         run: |
           APP=build/sim/Build/Products/Release-iphonesimulator/MotionHeat.app; [ -d "$APP" ] || exit 0
           xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
           xcrun simctl install "$UDID" "$APP"
-          for S in start align scan settings maps review; do
-            xcrun simctl launch --stderr="$PWD/out/logs/$S.err" "$UDID" com.motionheat.app -demo -screen $S; sleep $([ $S = scan ] && echo 45 || ([ $S = maps ] || [ $S = review ]) && echo 60 || echo 20)
+          for S in start align scan settings room photo heat above maps review; do
+            xcrun simctl launch --stderr="$PWD/out/logs/$S.err" "$UDID" com.motionheat.app -demo -screen $S; case $S in start|align|settings) T=15;; scan) T=70;; *) T=95;; esac; sleep $T
             xcrun simctl io "$UDID" screenshot "out/shots/$S.png"; xcrun simctl terminate "$UDID" com.motionheat.app || true
           done
           ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i motionheat | head -4 | while read f; do cp "$HOME/Library/Logs/DiagnosticReports/$f" out/logs/; done

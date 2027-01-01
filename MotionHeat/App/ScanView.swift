@@ -31,6 +31,8 @@ struct ScanView: View {
         .sheet(item: $sheet) { s in
             NavigationStack { if s == .maps { MapsView() } else { SettingsView(align: { sheet = nil; model.aligning = true }) } }.environmentObject(model).preferredColorScheme(.dark).tint(.heat)
         }
+        .fullScreenCover(item: $model.finished) { f in NavigationStack { ReviewView(subject: .built(f)) }.environmentObject(model).preferredColorScheme(.dark).tint(.heat) }
+        .overlay { if model.building { VStack(spacing: 14) { ProgressView().controlSize(.large).tint(.white); Text("Building the room").font(.headline) }.padding(28).background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 22)) } }
         .alert("Name this map", isPresented: $naming) {
             TextField("Living room", text: $name)
             Button("Save") { let n = name.trimmingCharacters(in: .whitespaces); model.save(name: n.isEmpty ? "Heat map" : n) }
@@ -95,6 +97,9 @@ struct ScanView: View {
                 HStack(spacing: 0) {
                     Figure(title: "Coldest", value: model.settings.unit.text(s.low)); Figure(title: "Average", value: model.settings.unit.text(s.average)); Figure(title: "Hottest", value: model.settings.unit.text(s.high)); Figure(title: "Mapped", value: model.settings.unit.area(s.area))
                 }.padding(.horizontal, 12)
+                if !model.mapping {
+                    Button(action: model.showRoom) { Label("See the room in 3D", systemImage: "cube.transparent").font(.headline).frame(maxWidth: .infinity, minHeight: 50).foregroundStyle(.black).background(Color.heat, in: RoundedRectangle(cornerRadius: 16)) }.padding(.horizontal, 22).disabled(model.building)
+                }
             }
             HStack {
                 if model.hasMap && !model.mapping { SideButton(icon: "trash", title: "Clear") { confirmClear = true } } else { SideButton(icon: "scope", title: "Align") { model.aligning = true }.disabled(!model.ready || model.mapping).opacity(model.mapping ? 0 : 1) }
@@ -121,7 +126,8 @@ struct ScanView: View {
             switch s {
             case "scan": model.demoWarmUp(save: false)
             case "align": model.aligning = true
-            case "maps", "review": model.demoWarmUp(save: true); DispatchQueue.main.asyncAfter(deadline: .now() + 6) { sheet = .maps }
+            case "room", "photo", "heat", "above": model.demoWarmUp(save: false) { model.showRoom() }
+            case "maps", "review": model.demoWarmUp(save: true) { DispatchQueue.main.asyncAfter(deadline: .now() + 8) { sheet = .maps } }
             case "settings": sheet = .settings
             default: break
             }

@@ -20,8 +20,8 @@ struct SavedMap: Identifiable, Equatable { var url: URL; var info: HeatMapFile.I
     let source: WorldSource
     private let link = HeatLink(), renderer = HeatRenderer()
     private let work = DispatchQueue(label: "motionheat.map", qos: .userInitiated)
-    private nonisolated(unsafe) var field = HeatField(size: 0.04)      // only touched on `work`
-    private nonisolated(unsafe) var frames = 0                         // same
+    private nonisolated(unsafe) var room = RoomModel(size: 0.04)       // only touched on `work`
+    private nonisolated(unsafe) var frames = 0, misses = 0             // same
     private let gate = DispatchSemaphore(value: 2)                     // drop pictures rather than fall behind
     private var timer: Timer?, lastFrameAt = 0.0, lastRaw: HeatImage?
 
@@ -41,7 +41,10 @@ struct SavedMap: Identifiable, Equatable { var url: URL; var info: HeatMapFile.I
     @Published var aligning = false
     @Published private(set) var maps: [SavedMap] = []
     @Published var message: String?
-    private var hottest: HeatCell?, coldest: HeatCell?
+    private var hottest: RoomModel.Spot?, coldest: RoomModel.Spot?
+    @Published private(set) var building = false
+    @Published var finished: FinishedRoom?
+    private var changedSince = true
 
     var hasMap: Bool { stats != nil }
     var ready: Bool { live != nil && sensorOK }
@@ -53,9 +56,9 @@ struct SavedMap: Identifiable, Equatable { var url: URL; var info: HeatMapFile.I
         if demo { settings.mounting = Mounting(); settings.aligned = true }
         source.view.scene?.rootNode.addChildNode(renderer.root)
         renderer.set(palette: settings.palette); renderer.set(opacity: settings.opacity)
-        let size = settings.cellSize; work.async { self.field = HeatField(size: size) }
+        fresh()
         source.onHint = { [weak self] s in MainActor.assumeIsolated { self?.hint = s } }
-        source.onPaint = { [weak self] s, i, p in self?.paint(s, i, p) }
+        source.onLook = { [weak self] l in self?.build(l) }
         link.onState = { [weak self] s in MainActor.assumeIsolated { self?.linkState = s; if s != .connected { self?.live = nil; self?.liveImage = nil; self?.sensorOK = false } } }
         link.onFrame = { [weak self] f, t in MainActor.assumeIsolated { self?.received(f, t) } }
         if let d = source as? DemoWorldSource {
@@ -93,16 +96,29 @@ struct SavedMap: Identifiable, Equatable { var url: URL; var info: HeatMapFile.I
         if mapping { source.submit(i, receivedAt: t, mounting: settings.mounting) }
     }
 
-    private nonisolated func paint(_ samples: [SurfaceSample], _ image: HeatImage, _ sensor: Pose) {
+    /// Starts an empty room. Distances that are only estimates get more room to average out.
+    private func fresh() { let size = settings.cellSize, reach: Float? = source.hasDepthScanner ? nil : max(0.11, size * 2.5); work.async { self.room = RoomModel(size: size, reach: reach); self.frames = 0; self.misses = 0 } }
+
+    private nonisolated func build(_ l: Look) {
         if isDemo { gate.wait() } else { guard gate.wait(timeout: .now()) == .success else { return } }
         work.async { [self] in
             defer { gate.signal() }
-            field.integrate(samples, image: image, sensor: sensor); frames += 1
-            let meshes = field.takeDirty(max: 40).map { ($0, field.mesh($0)) }
-            let full = frames % 5 == 0 ? (field.stats, field.hottest, field.coldest) : nil
+            var view: DepthView
+            switch l.shape {
+            case .measured(let v): view = v
+            case .guessed(let near, let v, var anchors, let parts):
+                anchors += DepthGuess.anchors(from: room, view: v)
+                guard let g = DepthGuess.metres(near: near, cols: v.cols, rows: v.rows, anchors: anchors) else {
+                    misses += 1; if misses == 8 { DispatchQueue.main.async { MainActor.assumeIsolated { self.hint = "Working out distances. Move slowly sideways" } } }; return
+                }
+                if misses >= 8 { DispatchQueue.main.async { MainActor.assumeIsolated { self.hint = nil } } }; misses = 0
+                view = v; view.z = g.z; view = DepthGuess.flatten(view, onto: parts)
+            }
+            let drawn = room.look(view, photo: l.photo, steady: l.steady, heat: l.heat, sensor: l.sensor); frames += 1
+            let meshes = drawn.map { (RoomModel.key($0), room.heatMesh($0)) }, full = frames % 6 == 0 ? room.summary() : nil
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                for (k, m) in meshes { self.renderer.apply(k, m) }
-                if let f = full { self.stats = f.0; self.hottest = f.1; self.coldest = f.2 }
+                for (k, m) in meshes { self.renderer.apply(k, m) }; self.changedSince = true
+                if let f = full { self.stats = f.stats; self.hottest = f.hottest; self.coldest = f.coldest }
             } }
         }
     }
@@ -116,14 +132,13 @@ struct SavedMap: Identifiable, Equatable { var url: URL; var info: HeatMapFile.I
     }
     func clear() {
         mapping = false; labels = []; stats = nil; hottest = nil; coldest = nil; marks = []; rangeLocked = false
-        let size = settings.cellSize
-        work.async { [self] in field = HeatField(size: size); frames = 0; DispatchQueue.main.async { self.renderer.clear() } }
+        finished = nil; changedSince = true; fresh(); work.async { [self] in DispatchQueue.main.async { self.renderer.clear() } }
     }
     /// Redraw everything that was left waiting.
     private func refreshAll() {
         work.async { [self] in
-            let meshes = field.takeDirty().map { ($0, field.mesh($0)) }, f = (field.stats, field.hottest, field.coldest)
-            DispatchQueue.main.async { MainActor.assumeIsolated { for (k, m) in meshes { self.renderer.apply(k, m) }; self.stats = f.0; self.hottest = f.1; self.coldest = f.2 } }
+            let meshes = room.refresh().map { (RoomModel.key($0), room.heatMesh($0)) }, f = room.summary()
+            DispatchQueue.main.async { MainActor.assumeIsolated { for (k, m) in meshes { self.renderer.apply(k, m) }; if let f { self.stats = f.stats; self.hottest = f.hottest; self.coldest = f.coldest } } }
         }
     }
     /// Tap a surface to pin its temperature there. Tapping a pin removes it.
@@ -133,8 +148,8 @@ struct SavedMap: Identifiable, Equatable { var url: URL; var info: HeatMapFile.I
         let v = source.view, a = v.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 0)), b = v.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 1))
         let o = V3(a.x, a.y, a.z), d = V3(b.x, b.y, b.z) - o
         work.async { [self] in
-            guard let c = field.hit(from: o, along: d) else { return }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.labels.append(TempLabel(x: c.position.x, y: c.position.y, z: c.position.z, temp: c.temp)); UIImpactFeedbackGenerator(style: .light).impactOccurred() } }
+            guard let c = room.hit(from: o, along: d), let t = c.temp else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.changedSince = true; self.labels.append(TempLabel(x: c.point.x, y: c.point.y, z: c.point.z, temp: t)); UIImpactFeedbackGenerator(style: .light).impactOccurred() } }
         }
     }
     func dragHeat(by t: CGSize, from start: Mounting) {
@@ -176,18 +191,36 @@ struct SavedMap: Identifiable, Equatable { var url: URL; var info: HeatMapFile.I
     func loadMaps() {
         let files = (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []
         maps = files.filter { $0.pathExtension == "mheat" }.compactMap { u in
-            guard let d = try? Data(contentsOf: u, options: .mappedIfSafe), let i = try? HeatMapFile.info(from: d).0 else { return nil }
+            guard let d = try? Data(contentsOf: u, options: .mappedIfSafe), let i = (try? RoomFile.info(from: d)) ?? (try? HeatMapFile.info(from: d).0) else { return nil }
             return SavedMap(url: u, info: i)
         }.sorted { $0.info.date > $1.info.date }
     }
-    func save(name: String) {
-        guard let s = stats else { return }
+    /// Joins everything into one finished room, or hands back the last one if nothing has changed.
+    private func finish(_ done: @escaping @MainActor (FinishedRoom?) -> Void) {
+        guard stats != nil, !building else { return }
         if mapping { toggleMapping() }
-        let shot = source.view.snapshot().jpegData(compressionQuality: 0.8), r = range, l = labels, u = Self.folder.appendingPathComponent(UUID().uuidString).appendingPathExtension("mheat")
+        if !changedSince, let f = lastFinished { done(f); return }
+        building = true; let r = range, l = labels
         work.async { [self] in
-            let f = HeatMapFile(info: .init(name: name, date: Date(), cellSize: field.size, range: r, labels: l, average: s.average, area: field.areaM2), cells: field.cells)
+            let s = room.summary(), m = room.finished()
+            let f = s.flatMap { FinishedRoom(mesh: m, info: .init(name: "Heat map", date: Date(), cellSize: room.size, range: r, labels: l, average: $0.stats.average, area: $0.stats.area)) }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.building = false; self.lastFinished = f; self.changedSince = false; done(f) } }
+        }
+    }
+    private var lastFinished: FinishedRoom?
+    func showRoom() { finish { f in if let f { self.finished = f } else { self.message = "Not enough mapped yet. Sweep a little longer" } } }
+
+    func save(name: String) {
+        let shot = source.view.snapshot()
+        finish { f in
+            guard let f else { self.message = "Not enough mapped yet. Sweep a little longer"; return }; self.save(f, name: name, picture: shot)
+        }
+    }
+    func save(_ f: FinishedRoom, name: String, picture: UIImage?) {
+        let u = Self.folder.appendingPathComponent(UUID().uuidString).appendingPathExtension("mheat")
+        DispatchQueue.global(qos: .userInitiated).async {
             var ok = false
-            do { try f.encoded().write(to: u, options: .atomic); try shot?.write(to: u.deletingPathExtension().appendingPathExtension("jpg")); ok = true } catch {}
+            do { try f.encoded(name: name).write(to: u, options: .atomic); try picture?.jpegData(compressionQuality: 0.8)?.write(to: u.deletingPathExtension().appendingPathExtension("jpg")); ok = true } catch {}
             DispatchQueue.main.async { MainActor.assumeIsolated { self.message = ok ? "Saved to Maps" : "Couldn't save. The phone may be out of space"; self.loadMaps() } }
         }
     }
@@ -195,10 +228,10 @@ struct SavedMap: Identifiable, Equatable { var url: URL; var info: HeatMapFile.I
 
     // MARK: demo
 
-    func demoWarmUp(seconds: Float = 26, save: Bool) {
+    func demoWarmUp(seconds: Float = 30, save: Bool, then: (@MainActor () -> Void)? = nil) {
         guard let d = source as? DemoWorldSource else { return }
         if !mapping { toggleMapping() }
         d.fastForward(seconds)
-        work.async { DispatchQueue.main.async { MainActor.assumeIsolated { self.refreshAll(); if save { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.save(name: "Living room") } } } } }
+        work.async { DispatchQueue.main.async { MainActor.assumeIsolated { self.refreshAll(); if save { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.save(name: "Living room") } }; then?() } } }
     }
 }
