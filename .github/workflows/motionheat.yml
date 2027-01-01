@@ -10,7 +10,7 @@ defaults: { run: { working-directory: MotionHeat } }
 jobs:
   build:
     runs-on: macos-15-intel   # the Apple-silicon ones were too busy to start on 2026-12-31
-    timeout-minutes: 65
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
       - name: Newest Xcode, project, simulator
@@ -42,14 +42,14 @@ jobs:
         with: { name: MotionHeat-app, path: MotionHeat/out/MotionHeat.ipa }
       - name: Pictures of the demo room
         if: always()
-        timeout-minutes: 22
+        timeout-minutes: 45
         run: |
           APP=build/sim/Build/Products/Release-iphonesimulator/MotionHeat.app; [ -d "$APP" ] || exit 0
           xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
           xcrun simctl install "$UDID" "$APP"
-          for S in start align scan settings room photo heat above maps review; do
-            xcrun simctl launch --stderr="$PWD/out/logs/$S.err" "$UDID" com.motionheat.app -demo -screen $S; case $S in start|align|settings) T=15;; scan) T=70;; *) T=95;; esac; sleep $T
+          for S in room scan photo above heat align settings review maps start; do
+            xcrun simctl launch --stderr="$PWD/out/logs/$S.err" "$UDID" com.motionheat.app -demo -screen $S; case $S in start|align|settings) T=40;; scan) T=130;; *) T=95;; esac; sleep $T
             xcrun simctl io "$UDID" screenshot "out/shots/$S.png"; xcrun simctl terminate "$UDID" com.motionheat.app || true
           done
           ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i motionheat | head -4 | while read f; do cp "$HOME/Library/Logs/DiagnosticReports/$f" out/logs/; done

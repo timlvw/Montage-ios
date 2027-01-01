@@ -43,6 +43,8 @@ enum DepthGuess {
             let na = ((nq + pull * a) * s - sn * sq) / det; guard na > 0 else { break }; a = na; b = (sq - na * sn) / s
         }
         let good = p.filter { close(a, b, $0) < 0.15 }; let trust = good.reduce(0) { $0 + $1.w } / max(all, 1e-6); guard good.count >= 8, trust > 0.35 else { return nil }
+        // Nothing vouches for what lies far beyond the farthest known points, such as the view through a window
+        let known = good.map(\.n).sorted(), few = known[known.count / 20], many = known[known.count * 19 / 20], floor = few - max(0.1, (many - few) * 0.3), reach = good.map { 1 / $0.q }.sorted()[good.count * 19 / 20] * 1.3
         // What's left over changes slowly across the picture and between near and far things, so bend toward the points nearby
         var z = [Float](repeating: 0, count: near.count)
         let pts = good.map { (x: $0.x, y: $0.y * Float(rows) / Float(cols), n: $0.n, e: logf($0.q / max(a * $0.n + b, 0.02)), w: $0.w) }
@@ -54,28 +56,31 @@ enum DepthGuess {
             bend[(l * gr + r) * gc + c] = t / s
         } } }
         for r in 0..<rows { for c in 0..<cols {
-            let i = r * cols + c, n = (near[i] - low) / span; let q = a * n + b; guard q > 0.1 else { continue }            // beyond ten metres is anyone's guess
+            let i = r * cols + c, n = (near[i] - low) / span; let q = a * n + b; guard n > floor, q > 0.1 else { continue }
             let fl = min(n * Float(levels - 1), Float(levels) - 1.001), l = Int(fl), u = fl - Float(l), fc = Float(c) / Float(coarse), fr = Float(r) / Float(coarse), ci = Int(fc), ri = Int(fr), e = fc - Float(ci), f = fr - Float(ri)
             func at(_ l: Int) -> Float { let k = (l * gr + ri) * gc + ci; let t: Float = bend[k] * (1 - e) + bend[k + 1] * e, v: Float = bend[k + gc] * (1 - e) + bend[k + gc + 1] * e; return t * (1 - f) + v * f }
-            z[i] = 1 / (q * expf(at(l) * (1 - u) + at(l + 1) * u))
+            let d = 1 / (q * expf(at(l) * (1 - u) + at(l + 1) * u)); if d < reach { z[i] = d }
         } }
         return (z, trust)
     }
 
-    /// Pulls nearly flat readings onto the flat surfaces they belong to, so walls, floors and tabletops come out true.
+    /// Pulls readings onto the flat surfaces they belong to, so walls, floors and tabletops come out true.
+    /// A reading belongs when it is close to the surface and faces the same way, which leaves the clutter on a desk alone.
     static func flatten(_ v: DepthView, onto parts: [FlatPart]) -> DepthView {
         guard !parts.isEmpty else { return v }
         var out = v; let eye = v.pose.origin, ready = parts.map { (c: $0.centre - eye, n: $0.normal, u: normalize($0.along), w: normalize($0.across), h: $0.half + 0.08) }
+        func at(_ c: Int, _ r: Int) -> V3? { let d = v.z[r * v.cols + c]; return d > 0 ? v.point(c, r, d) - eye : nil }
         for r in 0..<v.rows { for c in 0..<v.cols {
-            let i = r * v.cols + c, d = v.z[i]; guard d > 0 else { continue }
-            let q = v.ray(c, r); let side: V3 = v.pose.right * q.x, high: V3 = v.pose.up * q.y; let ray: V3 = v.pose.forward + side + high
+            let i = r * v.cols + c, d = v.z[i]; guard d > 0, let e = at(min(c + 3, v.cols - 1), r), let w = at(max(c - 3, 0), r), let s = at(c, min(r + 3, v.rows - 1)), let n = at(c, max(r - 3, 0)) else { continue }
+            let k = cross(s - n, e - w), size = length(k); guard size > 1e-9 else { continue }; let facing = k / size, here = v.point(c, r, d) - eye, ray = here / d
             var best: Float = 1, to = d; let allow = 0.05 + d * 0.035
             for p in ready {
+                let lean = abs(dot(facing, p.n)); guard lean > 0.75 else { continue }
                 let k = dot(ray, p.n); guard abs(k) > 0.08 else { continue }; let t = dot(p.c, p.n) / k; guard t > 0.15 else { continue }
                 let off = abs((d - t) * k) / allow; guard off < best else { continue }
-                let at: V3 = ray * t - p.c; guard abs(dot(at, p.u)) < p.h.x, abs(dot(at, p.w)) < p.h.y else { continue }; best = off; to = t
+                let q: V3 = ray * t - p.c; guard abs(dot(q, p.u)) < p.h.x, abs(dot(q, p.w)) < p.h.y else { continue }; best = off; to = d + (t - d) * clamp((lean - 0.75) * 8, 0, 1)
             }
-            if best < 1 { let k = clamp((1 - best) * 3, 0, 1); out.z[i] = d + (to - d) * k }
+            if best < 1 { out.z[i] = d + (to - d) * clamp((1 - best) * 3, 0, 1) }
         } }
         return out
     }
