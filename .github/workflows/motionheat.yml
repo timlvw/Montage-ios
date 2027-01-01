@@ -10,7 +10,7 @@ defaults: { run: { working-directory: MotionHeat } }
 jobs:
   build:
     runs-on: macos-15-intel   # the Apple-silicon ones were too busy to start on 2026-12-31
-    timeout-minutes: 95
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Newest Xcode, project, simulator
@@ -40,11 +40,36 @@ jobs:
           mkdir -p Payload && cp -R build/dev/Build/Products/Release-iphoneos/MotionHeat.app Payload/ && zip -qry out/MotionHeat.ipa Payload && ls -l out/MotionHeat.ipa
       - uses: actions/upload-artifact@v4
         with: { name: MotionHeat-app, path: MotionHeat/out/MotionHeat.ipa }
-      - name: Pictures of the demo room
+      - name: Summary
         if: always()
+        run: |
+          { echo "commit $GITHUB_SHA"; grep -q "TEST SUCCEEDED" out/logs/test.log && echo "TESTS OK" || echo "TESTS FAILED"; grep -q "BUILD SUCCEEDED" out/logs/device.log && echo "DEVICE BUILD OK" || echo "DEVICE BUILD FAILED"; grep -hE "error:|warning:" out/logs/*.log | sort -u | head -60; } > out/SUMMARY.txt; cat out/SUMMARY.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: MotionHeat, path: MotionHeat/out }
+  pictures:
+    runs-on: macos-15-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Newest Xcode, project, simulator
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"; xcodebuild -version
+          mkdir -p out/logs out/shots; ./fetch-model.sh; brew install xcodegen; xcodegen generate
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          best=''
+          for rt,devs in json.load(sys.stdin)['devices'].items():
+              if 'iOS' in rt:
+                  for x in devs:
+                      if x['name'].startswith('iPhone') and 'Pro' in x['name'] and 'Max' not in x['name']: best=x['udid']
+          print(best)")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+      - name: Pictures of the demo room
         timeout-minutes: 45
         run: |
-          APP=build/sim/Build/Products/Release-iphonesimulator/MotionHeat.app; [ -d "$APP" ] || exit 0
+          xcodebuild build -project MotionHeat.xcodeproj -scheme MotionHeat -configuration Release ONLY_ACTIVE_ARCH=YES -destination "id=$UDID" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO > out/logs/sim.log 2>&1
+          APP=build/sim/Build/Products/Release-iphonesimulator/MotionHeat.app
           xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
           xcrun simctl install "$UDID" "$APP"
@@ -53,10 +78,6 @@ jobs:
             xcrun simctl io "$UDID" screenshot "out/shots/$S.png"; xcrun simctl terminate "$UDID" com.motionheat.app || true
           done
           ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i motionheat | head -4 | while read f; do cp "$HOME/Library/Logs/DiagnosticReports/$f" out/logs/; done
-      - name: Summary
-        if: always()
-        run: |
-          { echo "commit $GITHUB_SHA"; grep -q "TEST SUCCEEDED" out/logs/test.log && echo "TESTS OK" || echo "TESTS FAILED"; grep -q "BUILD SUCCEEDED" out/logs/device.log && echo "DEVICE BUILD OK" || echo "DEVICE BUILD FAILED"; grep -hE "error:|warning:" out/logs/*.log | sort -u | head -60; } > out/SUMMARY.txt; cat out/SUMMARY.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: MotionHeat, path: MotionHeat/out }
+        with: { name: MotionHeat-pictures, path: MotionHeat/out }
