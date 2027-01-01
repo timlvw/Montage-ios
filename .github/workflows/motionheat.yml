@@ -32,6 +32,12 @@ jobs:
           set -o pipefail
           xcodebuild test -project MotionHeat.xcodeproj -scheme MotionHeat -configuration Release ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES -destination "id=$UDID" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO 2>&1 | tee out/logs/test.log | grep -E "error:|warning:|Test Case|Executed|\*\* TEST" || true
           grep -q "\*\* TEST SUCCEEDED \*\*" out/logs/test.log
+      - name: The depth model outside the simulator
+        if: always()
+        timeout-minutes: 8
+        run: |
+          swiftc -O Tools/judge.swift -o build/judge && build/judge Models/DepthAnythingV2SmallF16.mlmodelc /tmp/motionheat-kept 2>&1 | tee out/logs/judge.log || true
+          cp -R /tmp/motionheat-kept out/kept || true
       - name: Unsigned app for the iPhone
         if: always()
         run: |

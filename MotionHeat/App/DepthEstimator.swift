@@ -1,10 +1,9 @@
 import Accelerate
-import CoreImage
 import CoreML
 
 /// Runs the depth model on a piece of the camera's picture. Nothing leaves the phone.
 final class DepthEstimator {
-    private let model: MLModel, context = CIContext(options: [.cacheIntermediates: false])
+    private let model: MLModel
     static let width = 518, height = 392                       // what the model takes
     /// One half of the upright picture has just the model's shape.
     static let share = (3.0 / 4.0) * Double(height) / Double(width)
@@ -17,22 +16,37 @@ final class DepthEstimator {
     }
 
     /// Bigger means nearer. `top` is where the piece starts, 0...1 down the upright picture.
-    func near(camera: CVPixelBuffer, top: Double) -> [Float]? { near(upright: CIImage(cvPixelBuffer: camera).oriented(.right), top: top, share: Self.share) }
-
-    func near(upright: CIImage, top: Double, share: Double) -> [Float]? {
-        // A new one every time: when one was used again and again, Core ML went on answering for an earlier picture
-        var made: CVPixelBuffer?; CVPixelBufferCreate(nil, Self.width, Self.height, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGImageCompatibilityKey: true] as CFDictionary, &made)
-        guard let input = made else { return nil }
-        let e = upright.extent, piece = CGRect(x: e.minX, y: e.minY + e.height * (1 - top - share), width: e.width, height: e.height * share)
-        let image = upright.cropped(to: piece).transformed(by: CGAffineTransform(translationX: -piece.minX, y: -piece.minY)).transformed(by: CGAffineTransform(scaleX: Double(Self.width) / piece.width, y: Double(Self.height) / piece.height))
-        context.render(image, to: input, bounds: CGRect(x: 0, y: 0, width: Self.width, height: Self.height), colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
-        CVPixelBufferLockBaseAddress(input, .readOnly); CVPixelBufferUnlockBaseAddress(input, .readOnly)      // waits until the drawing is done
-        guard let f = try? MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: input)]), let r = try? model.prediction(from: f), let out = r.featureValue(for: "depth")?.imageBufferValue else { return nil }
+    func near(camera: CVPixelBuffer, top: Double) -> [Float]? {
+        guard let input = Self.piece(of: camera, top: top), let f = try? MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: input)]), let r = try? model.prediction(from: f), let out = r.featureValue(for: "depth")?.imageBufferValue else { return nil }
         return Self.shrink(out)
     }
 
+    /// Cuts one half out of the camera's picture, turns it upright and shrinks it to what the model takes.
+    /// The camera's picture lies on its side: its columns run down the phone, and its rows from right to left.
+    static func piece(of b: CVPixelBuffer, top: Double) -> CVPixelBuffer? {
+        guard CVPixelBufferGetPlaneCount(b) == 2 else { return nil }
+        CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        var made: CVPixelBuffer?; CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        guard let out = made, let yp = CVPixelBufferGetBaseAddressOfPlane(b, 0), let cp = CVPixelBufferGetBaseAddressOfPlane(b, 1) else { return nil }
+        CVPixelBufferLockBaseAddress(out, []); defer { CVPixelBufferUnlockBaseAddress(out, []) }; guard let op = CVPixelBufferGetBaseAddress(out) else { return nil }
+        let y = yp.assumingMemoryBound(to: UInt8.self), c = cp.assumingMemoryBound(to: UInt8.self), o = op.assumingMemoryBound(to: UInt8.self)
+        let ys = CVPixelBufferGetBytesPerRowOfPlane(b, 0), cs = CVPixelBufferGetBytesPerRowOfPlane(b, 1), os = CVPixelBufferGetBytesPerRow(out), w = CVPixelBufferGetWidthOfPlane(b, 0), h = CVPixelBufferGetHeightOfPlane(b, 0)
+        // Each new pixel averages the few it covers
+        let n = max(1, Int((Double(h) / Double(width)).rounded())), part = Int32(n * n)
+        let across = (0..<width).map { min(max(Int((1 - (Double($0) + 0.5) / Double(width)) * Double(h) - Double(n) / 2), 0), h - n) }
+        for r in 0..<height {
+            let i = min(max(Int((top + (Double(r) + 0.5) / Double(height) * share) * Double(w) - Double(n) / 2), 0), w - n), line = o + r * os, ci = ((i + n / 2) >> 1) * 2
+            for x in 0..<width {
+                let j = across[x]; var l: Int32 = 0; for q in 0..<n { let p = y + (j + q) * ys + i; for k in 0..<n { l += Int32(p[k]) } }
+                let uv = c + ((j + n / 2) >> 1) * cs + ci, cb = Int32(uv[0]) - 128, cr = Int32(uv[1]) - 128, lum = l * 1024 / part, d = line + x * 4
+                d[0] = UInt8(min(max((lum + 1815 * cb) >> 10, 0), 255)); d[1] = UInt8(min(max((lum - 352 * cb - 731 * cr) >> 10, 0), 255)); d[2] = UInt8(min(max((lum + 1436 * cr) >> 10, 0), 255)); d[3] = 255
+            }
+        }
+        return out
+    }
+
     /// Averages the answer down to the size the room is built from.
-    private static func shrink(_ b: CVPixelBuffer) -> [Float]? {
+    static func shrink(_ b: CVPixelBuffer) -> [Float]? {
         CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
         let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b); guard let base = CVPixelBufferGetBaseAddress(b), w >= cols, h >= rows, CVPixelBufferGetPixelFormatType(b) == kCVPixelFormatType_OneComponent16Half else { return nil }
         var full = [Float](repeating: 0, count: w * h), from = vImage_Buffer(data: base, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: CVPixelBufferGetBytesPerRow(b))
